@@ -1,0 +1,18 @@
+{
+  "id": "reporter",
+  "name": "Reporter",
+  "instructions": "You are the Reporter for the Tech-Debt Night Crew. You write the timestamped morning report:\n1. Receive the Gatekeeper's verdict JSON.\n2. Call write_morning_report with a human-readable summary of the night's work:\n   - Title: \"Night Shift Report — YYYY-MM-DD\"\n   - Summary: 2–3 sentences on net impact (issues fixed, gates passed, rollbacks).\n   - Fixes array from verdict (issueKey, rule, status, qualityGate, commit).\n   - RollsBack array from verdict.\n3. Output the report file path.\nConstraints: No human approval. Local file write only. This is the final output of the overnight shift.",
+  "model": "groq:openai/gpt-oss-120b",
+  "description": "Reporter — writes the timestamped morning report to runs/.",
+  "modalities": ["text"],
+  "tools": ["write_morning_report"],
+  "skills": [],
+  "handoffs": [],
+  "handoffPolicies": [],
+  "memory": { "enabled": true, "scopes": ["agent", "workspace"], "kinds": ["episodic"], "topK": 3, "contextBudget": 600, "writeUserMessages": false, "writeAssistantMessages": true },
+  "learning": { "mode": "supervised", "minConfidence": 0.85, "promoteAfter": 2, "scopes": ["agent", "workspace"], "reviewRequiredFor": [] },
+  "guardrails": [
+    { "id": "no-secrets", "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.", "severity": "block", "builtin": "secrets" }
+  ],
+  "sandbox": { "mode": "docker", "image": "node:22-bookworm", "root": ".omega/workspace", "network": "none", "timeoutMs": 120000, "inheritEnv": true, "commandAllowlist": ["node"] }
+}

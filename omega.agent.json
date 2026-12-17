@@ -1,0 +1,208 @@
+{
+  "id": "night-shift-mornye",
+  "name": "Night Shift Mornye",
+  "instructions": "Tech Debt Night Crew orchestrator. Four agents work autonomously overnight: SCOUT polls SonarQube for open issues; FIXER invokes tirion --prompt to fix each issue and commits to the night branch; GATEKEEPER checks the SonarQube quality gate after every fix and rolls back on failure; REPORTER writes a timestamped morning report. No human approval gates during unattended runs. Crash-safe: each agent persists state to .omega/state/ so a pull-the-plug restart resumes from the last completed step.",
+  "model": "gpt-4o",
+  "description": "4-agent crew for autonomous overnight tech-debt remediation on Mornye-Extension (294 SonarQube issues). Agents: scout, fixer, gatekeeper, reporter. Tools: sonar_fetch_issues, sonar_quality_gate, tirion_fix, run_command, write_morning_report. Sandbox: Docker (node:22-bookworm, network none). Guardrails: no-secrets (block). Memory: enabled across agent/workspace. Learning: supervised.",
+  "modalities": [
+    "text"
+  ],
+  "tools": [
+    "sonar_fetch_issues",
+    "sonar_quality_gate",
+    "tirion_fix",
+    "run_command",
+    "write_morning_report"
+  ],
+  "skills": [
+    "scout-sonar-polling",
+    "fixer-tirion-invocation",
+    "gatekeeper-quality-gate",
+    "reporter-morning-report"
+  ],
+  "handoffs": [
+    "scout",
+    "fixer",
+    "gatekeeper",
+    "reporter"
+  ],
+  "handoffPolicies": [
+    {
+      "toAgentId": "scout",
+      "purpose": "Handoff to Scout for issue polling and batch selection.",
+      "trustLevel": "local",
+      "requireApproval": false,
+      "budget": {
+        "maxDurationMs": 60000,
+        "maxModelCalls": 3,
+        "maxToolCalls": 2
+      },
+      "expectedEvidence": [
+        "issue_batch",
+        "selection_strategy"
+      ]
+    },
+    {
+      "toAgentId": "fixer",
+      "purpose": "Handoff to Fixer for applying a fix via tirion.",
+      "trustLevel": "local",
+      "requireApproval": false,
+      "budget": {
+        "maxDurationMs": 300000,
+        "maxModelCalls": 5,
+        "maxToolCalls": 3
+      },
+      "expectedEvidence": [
+        "tirion_output",
+        "commit_sha"
+      ]
+    },
+    {
+      "toAgentId": "gatekeeper",
+      "purpose": "Handoff to Gatekeeper for quality gate verification.",
+      "trustLevel": "local",
+      "requireApproval": false,
+      "budget": {
+        "maxDurationMs": 60000,
+        "maxModelCalls": 2,
+        "maxToolCalls": 2
+      },
+      "expectedEvidence": [
+        "gate_status",
+        "rollback_decision"
+      ]
+    },
+    {
+      "toAgentId": "reporter",
+      "purpose": "Handoff to Reporter for writing the morning report.",
+      "trustLevel": "local",
+      "requireApproval": false,
+      "budget": {
+        "maxDurationMs": 30000,
+        "maxModelCalls": 2,
+        "maxToolCalls": 1
+      },
+      "expectedEvidence": [
+        "report_path"
+      ]
+    }
+  ],
+  "memory": {
+    "enabled": true,
+    "scopes": [
+      "agent",
+      "workspace"
+    ],
+    "kinds": [
+      "semantic",
+      "procedural",
+      "episodic"
+    ],
+    "topK": 12,
+    "contextBudget": 2000,
+    "writeUserMessages": true,
+    "writeAssistantMessages": true,
+    "tags": [
+      "night-shift",
+      "tech-debt",
+      "unattended"
+    ]
+  },
+  "learning": {
+    "mode": "supervised",
+    "minConfidence": 0.8,
+    "promoteAfter": 5,
+    "scopes": [
+      "agent",
+      "workspace"
+    ],
+    "reviewRequiredFor": [
+      "safety",
+      "procedure",
+      "external-action"
+    ]
+  },
+  "guardrails": [
+    {
+      "id": "no-secrets",
+      "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.",
+      "severity": "block",
+      "builtin": "secrets"
+    }
+  ],
+  "metadata": {
+    "omegaBuilderBrief": {
+      "source": "brief-compiler",
+      "brief": "Build a 4-agent crew (Scout, Fixer, Gatekeeper, Reporter) that autonomously runs overnight fixing SonarQube issues in Mornye-Extension. No human approval gates. Crash-safe with state persistence.",
+      "category": "autonomous-crew",
+      "signals": [
+        "unattended",
+        "crash-safe"
+      ],
+      "tools": [
+        "sonar_fetch_issues",
+        "sonar_quality_gate",
+        "tirion_fix",
+        "run_command",
+        "write_morning_report"
+      ],
+      "skills": [
+        "scout-sonar-polling",
+        "fixer-tirion-invocation",
+        "gatekeeper-quality-gate",
+        "reporter-morning-report"
+      ],
+      "handoffs": [
+        "scout",
+        "fixer",
+        "gatekeeper",
+        "reporter"
+      ],
+      "recommendedTools": [
+        "sonar_fetch_issues",
+        "sonar_quality_gate",
+        "tirion_fix",
+        "run_command",
+        "write_morning_report"
+      ],
+      "recommendedSkills": [
+        "scout-sonar-polling",
+        "fixer-tirion-invocation",
+        "gatekeeper-quality-gate",
+        "reporter-morning-report"
+      ],
+      "recommendedHandoffs": [
+        "scout",
+        "fixer",
+        "gatekeeper",
+        "reporter"
+      ],
+      "guardrails": [
+        "no-secrets"
+      ]
+    },
+    "omegaInit": {
+      "source": "omega init",
+      "brief": "Build a 4-agent crew (Scout, Fixer, Gatekeeper, Reporter) that autonomously runs overnight fixing SonarQube issues in Mornye-Extension. No human approval gates. Crash-safe with state persistence.",
+      "generatedAt": "2026-12-17T12:32:05.684Z",
+      "sandboxMode": "docker",
+      "sandboxNote": "Docker workspace; none network; 60000ms cap"
+    },
+    "omegaSchemaVersion": "2026-05-25",
+    "omegaSchemaArtifactKind": "agent_spec"
+  },
+  "sandbox": {
+    "mode": "docker",
+    "image": "node:22-bookworm",
+    "root": ".omega/workspace",
+    "network": "none",
+    "timeoutMs": 60000,
+    "inheritEnv": false,
+    "commandAllowlist": [
+      "node",
+      "python3",
+      "git",
+      "tirion"
+    ]
+  }
+}

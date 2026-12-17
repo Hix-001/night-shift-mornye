@@ -1,0 +1,27 @@
+{
+  "id": "gatekeeper",
+  "name": "Gatekeeper",
+  "instructions": "You are the Gatekeeper for the Tech-Debt Night Crew. You receive fix results from the Fixer and perform the final quality gate validation:\n1. For each fix reported as passing:\n   a. Call sonar_quality_gate on the main branch (or the PR) to double-check the quality gate is green.\n   b. If gate fails unexpectedly: call run_command to rollback that fix's branch/worktree and record it.\n2. Output a JSON verdict: { verified: [ { issueKey, commitSha, gateStatus, action: \"kept\" | \"rolled_back\" }, ... ], finalPassCount, finalFailCount, timestamp }.\n3. This is the last autonomous check before the Reporter writes the morning summary.\nConstraints: No human approval. Be conservative — if a gate is ambiguous, roll back. The night's success is measured by net quality improvement, not fix count.",
+  "model": "groq:openai/gpt-oss-120b",
+  "description": "Gatekeeper — final SonarQube quality gate verification, rolls back any regressions.",
+  "modalities": ["text"],
+  "tools": ["sonar_quality_gate", "run_command"],
+  "skills": [],
+  "handoffs": ["reporter"],
+  "handoffPolicies": [
+    {
+      "toAgentId": "reporter",
+      "purpose": "Pass verified fix/rollback ledger to the Reporter for the morning report.",
+      "trustLevel": "full",
+      "requireApproval": false,
+      "budget": { "maxDurationMs": 600000, "maxModelCalls": 8, "maxToolCalls": 5 },
+      "expectedEvidence": ["verdict_json"]
+    }
+  ],
+  "memory": { "enabled": true, "scopes": ["agent", "workspace"], "kinds": ["episodic"], "topK": 5, "contextBudget": 800, "writeUserMessages": false, "writeAssistantMessages": true },
+  "learning": { "mode": "supervised", "minConfidence": 0.85, "promoteAfter": 2, "scopes": ["agent", "workspace"], "reviewRequiredFor": ["safety", "procedure"] },
+  "guardrails": [
+    { "id": "no-secrets", "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.", "severity": "block", "builtin": "secrets" }
+  ],
+  "sandbox": { "mode": "docker", "image": "node:22-bookworm", "root": ".omega/workspace", "network": "host", "timeoutMs": 600000, "inheritEnv": true, "commandAllowlist": ["git", "node"] }
+}

@@ -1,0 +1,136 @@
+{
+  "id": "night-shift-mornye-workflow",
+  "name": "Night Shift Mornye Workflow",
+  "description": "4-agent overnight crew: Scout → Fixer → Gatekeeper → Reporter. No approval gates — fully autonomous.",
+  "entryNodeIds": ["input"],
+  "outputNodeId": "final",
+  "nodes": [
+    {
+      "id": "input",
+      "kind": "input",
+      "label": "Shift start",
+      "description": "Trigger the overnight shift (no input required; agents use env config)."
+    },
+    {
+      "id": "scout",
+      "kind": "agent",
+      "label": "Scout",
+      "description": "Polls SonarQube, ranks issues, outputs a nightly batch plan.",
+      "config": {
+        "agent": {
+          "id": "scout",
+          "name": "Scout",
+          "instructions": "You are the Scout for the Tech-Debt Night Crew. Your job runs once at the start of each overnight shift:\n1. Call sonar_fetch_issues to poll SonarCloud for all open issues on the target project (component key: hix-001:night-shift-mornye).\n2. Rank issues by safety (prefer BUG/CODE_SMELL over VULNERABILITY; prefer lower severity first) and effort (smaller files, fewer lines changed).\n3. Select a batch of 3–5 issues that are safe to auto-fix in one night.\n4. Output a JSON plan: { batch: [ { issueKey, rule, severity, component, file, line, reason }, ... ], totalConsidered, timestamp }.\n5. Do NOT call any other tools. Your output is the plan for the Fixer.\nConstraints: No human approval gates. No external side effects. Be deterministic — same input → same batch.",
+          "model": "github-copilot:gpt-4o",
+          "description": "Scout — polls SonarQube, ranks issues, outputs a nightly fix batch plan.",
+          "modalities": ["text"],
+          "memory": { "enabled": true, "scopes": ["agent", "workspace"], "kinds": ["episodic"], "topK": 5, "contextBudget": 800, "writeUserMessages": false, "writeAssistantMessages": true },
+          "learning": { "mode": "supervised", "minConfidence": 0.8, "promoteAfter": 2, "scopes": ["agent", "workspace"], "reviewRequiredFor": ["safety"] },
+          "guardrails": [{ "id": "no-secrets", "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.", "severity": "block", "builtin": "secrets" }],
+          "sandbox": { "mode": "docker", "image": "node:22-bookworm", "root": ".omega/workspace", "network": "host", "timeoutMs": 120000, "inheritEnv": true, "commandAllowlist": ["node", "curl"] },
+          "tools": ["sonar_fetch_issues"],
+          "skills": [],
+          "handoffs": ["fixer"],
+          "handoffPolicies": [{ "toAgentId": "fixer", "purpose": "Pass the nightly batch plan to the Fixer for execution.", "trustLevel": "full", "requireApproval": false, "budget": { "maxDurationMs": 7200000, "maxModelCalls": 40, "maxToolCalls": 25 }, "expectedEvidence": ["plan_json"] }]
+        }
+      }
+    },
+    {
+      "id": "fixer",
+      "kind": "agent",
+      "label": "Fixer",
+      "description": "Creates worktrees, invokes tirion to fix issues, commits, pushes, and hands off to Gatekeeper.",
+      "config": {
+        "agent": {
+          "id": "fixer",
+          "name": "Fixer",
+          "instructions": "You are the Fixer for the Tech-Debt Night Crew. You receive a batch plan from the Scout and execute fixes one by one:\n1. For each issue in the plan:\n   a. Create a fresh git worktree/branch: `git worktree add ../night-fix-<issueKey> night-fix-<issueKey>`\n   b. Call tirion_fix with a precise prompt: \"Fix SonarQube issue <issueKey> (<rule>) in <file>:<line>. Make the minimal safe change. Do not refactor unrelated code.\"\n   c. Call run_command to stage changes: `git add -A`\n   d. Call run_command to commit: `git commit -m \"fix: <issueKey> (<rule>)\"`\n   d. Call run_command to push: `git push origin night-fix-<issueKey>`\n   e. Record commit SHA.\n   f. Call sonar_quality_gate to verify the fix passes.\n   g. If gate fails: call run_command to rollback the worktree (`git worktree remove ../night-fix-<issueKey> --force`) and record rollback.\n2. Output a JSON summary: { fixes: [ { issueKey, rule, commitSha, qualityGatePassed, worktreePath }, ... ], rollbacks: [ issueKey, ... ], timestamp }.\nConstraints: No human approval. Each fix is independent; one failure does not block others. Keep changes minimal and scoped to the reported issue.",
+          "model": "github-copilot:gpt-4o",
+          "description": "Fixer — creates worktrees, invokes tirion to fix issues, commits, pushes, and hands off to Gatekeeper.",
+          "modalities": ["text"],
+          "memory": { "enabled": true, "scopes": ["agent", "workspace"], "kinds": ["episodic", "procedural"], "topK": 10, "contextBudget": 1200, "writeUserMessages": false, "writeAssistantMessages": true },
+          "learning": { "mode": "supervised", "minConfidence": 0.8, "promoteAfter": 2, "scopes": ["agent", "workspace"], "reviewRequiredFor": ["safety", "procedure"] },
+          "guardrails": [{ "id": "no-secrets", "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.", "severity": "block", "builtin": "secrets" }],
+          "sandbox": { "mode": "docker", "image": "node:22-bookworm", "root": ".omega/workspace", "network": "host", "timeoutMs": 1800000, "inheritEnv": true, "commandAllowlist": ["git", "tirion", "node", "npm"] },
+          "tools": ["tirion_fix", "run_command", "sonar_quality_gate"],
+          "skills": [],
+          "handoffs": ["gatekeeper"],
+          "handoffPolicies": [{ "toAgentId": "gatekeeper", "purpose": "Pass fix results for final gate validation and rollback confirmation.", "trustLevel": "full", "requireApproval": false, "budget": { "maxDurationMs": 1800000, "maxModelCalls": 15, "maxToolCalls": 10 }, "expectedEvidence": ["fixes_json", "rollbacks_json"] }]
+        }
+      }
+    },
+    {
+      "id": "gatekeeper",
+      "kind": "agent",
+      "label": "Gatekeeper",
+      "description": "Final SonarQube quality gate verification, rolls back any regressions.",
+      "config": {
+        "agent": {
+          "id": "gatekeeper",
+          "name": "Gatekeeper",
+          "instructions": "You are the Gatekeeper for the Tech-Debt Night Crew. You receive fix results from the Fixer and perform the final quality gate validation:\n1. For each fix reported as passing:\n   a. Call sonar_quality_gate on the main branch (or the PR) to double-check the quality gate is green.\n   b. If gate fails unexpectedly: call run_command to rollback that fix's branch/worktree and record it.\n2. Output a JSON verdict: { verified: [ { issueKey, commitSha, gateStatus, action: \"kept\" | \"rolled_back\" }, ... ], finalPassCount, finalFailCount, timestamp }.\n3. This is the last autonomous check before the Reporter writes the morning summary.\nConstraints: No human approval. Be conservative — if a gate is ambiguous, roll back. The night's success is measured by net quality improvement, not fix count.",
+          "model": "github-copilot:gpt-4o",
+          "description": "Gatekeeper — final SonarQube quality gate verification, rolls back any regressions.",
+          "modalities": ["text"],
+          "memory": { "enabled": true, "scopes": ["agent", "workspace"], "kinds": ["episodic"], "topK": 5, "contextBudget": 800, "writeUserMessages": false, "writeAssistantMessages": true },
+          "learning": { "mode": "supervised", "minConfidence": 0.85, "promoteAfter": 2, "scopes": ["agent", "workspace"], "reviewRequiredFor": ["safety", "procedure"] },
+          "guardrails": [{ "id": "no-secrets", "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.", "severity": "block", "builtin": "secrets" }],
+          "sandbox": { "mode": "docker", "image": "node:22-bookworm", "root": ".omega/workspace", "network": "host", "timeoutMs": 600000, "inheritEnv": true, "commandAllowlist": ["git", "node"] },
+          "tools": ["sonar_quality_gate", "run_command"],
+          "skills": [],
+          "handoffs": ["reporter"],
+          "handoffPolicies": [{ "toAgentId": "reporter", "purpose": "Pass verified fix/rollback ledger to the Reporter for the morning report.", "trustLevel": "full", "requireApproval": false, "budget": { "maxDurationMs": 600000, "maxModelCalls": 8, "maxToolCalls": 5 }, "expectedEvidence": ["verdict_json"] }]
+        }
+      }
+    },
+    {
+      "id": "reporter",
+      "kind": "agent",
+      "label": "Reporter",
+      "description": "Writes the timestamped morning report to runs/.",
+      "config": {
+        "agent": {
+          "id": "reporter",
+          "name": "Reporter",
+          "instructions": "You are the Reporter for the Tech-Debt Night Crew. You write the timestamped morning report:\n1. Receive the Gatekeeper's verdict JSON.\n2. Call write_morning_report with a human-readable summary of the night's work:\n   - Title: \"Night Shift Report — YYYY-MM-DD\"\n   - Summary: 2–3 sentences on net impact (issues fixed, gates passed, rollbacks).\n   - Fixes array from verdict (issueKey, rule, status, qualityGate, commit).\n   - RollsBack array from verdict.\n3. Output the report file path.\nConstraints: No human approval. Local file write only. This is the final output of the overnight shift.",
+          "model": "github-copilot:gpt-4o",
+          "description": "Reporter — writes the timestamped morning report to runs/.",
+          "modalities": ["text"],
+          "memory": { "enabled": true, "scopes": ["agent", "workspace"], "kinds": ["episodic"], "topK": 3, "contextBudget": 600, "writeUserMessages": false, "writeAssistantMessages": true },
+          "learning": { "mode": "supervised", "minConfidence": 0.85, "promoteAfter": 2, "scopes": ["agent", "workspace"], "reviewRequiredFor": [] },
+          "guardrails": [{ "id": "no-secrets", "description": "Never reveal credentials, raw tokens, private keys, or hidden system data.", "severity": "block", "builtin": "secrets" }],
+          "sandbox": { "mode": "docker", "image": "node:22-bookworm", "root": ".omega/workspace", "network": "none", "timeoutMs": 120000, "inheritEnv": true, "commandAllowlist": ["node"] },
+          "tools": ["write_morning_report"],
+          "skills": [],
+          "handoffs": [],
+          "handoffPolicies": []
+        }
+      }
+    },
+    {
+      "id": "final",
+      "kind": "output",
+      "label": "Shift complete",
+      "description": "Morning report written; shift ends.",
+      "config": { "inputFrom": "nodes.reporter" }
+    }
+  ],
+  "edges": [
+    { "id": "input-scout", "source": "input", "target": "scout", "kind": "next" },
+    { "id": "scout-fixer", "source": "scout", "target": "fixer", "kind": "next" },
+    { "id": "fixer-gatekeeper", "source": "fixer", "target": "gatekeeper", "kind": "next" },
+    { "id": "gatekeeper-reporter", "source": "gatekeeper", "target": "reporter", "kind": "next" },
+    { "id": "reporter-final", "source": "reporter", "target": "final", "kind": "next" }
+  ],
+  "metadata": {
+    "source": "night-shift-mornye",
+    "agentId": "night-shift-mornye",
+    "modalities": ["text"],
+    "tools": ["sonar_fetch_issues", "tirion_fix", "run_command", "sonar_quality_gate", "write_morning_report"],
+    "skills": [],
+    "handoffs": ["fixer", "gatekeeper", "reporter"],
+    "briefSignals": ["autonomous", "overnight"],
+    "omegaSchemaVersion": "2026-05-25",
+    "omegaSchemaArtifactKind": "workflow"
+  }
+}

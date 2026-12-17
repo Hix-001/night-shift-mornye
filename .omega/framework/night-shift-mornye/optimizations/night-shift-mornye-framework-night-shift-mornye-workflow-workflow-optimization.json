@@ -1,0 +1,43 @@
+{
+  "agents": [
+    "../agents/night-shift-mornye.json"
+  ],
+  "candidates": [
+    {
+      "agents": [
+        "../agents/night-shift-mornye.json"
+      ],
+      "description": "Baseline candidate generated from a code-first Omega workflow.",
+      "id": "night-shift-mornye-workflow-baseline",
+      "metadata": {
+        "omega": {
+          "framework": {
+            "bundleId": "night-shift-mornye-framework",
+            "role": "baseline",
+            "workflowId": "night-shift-mornye-workflow"
+          }
+        }
+      },
+      "workflow": "../workflows/night-shift-mornye-workflow.json"
+    }
+  ],
+  "constraints": {
+    "maxFailedSuites": 0,
+    "minImprovement": 0,
+    "minScore": 1,
+    "requireAllPassed": true
+  },
+  "id": "night-shift-mornye-framework-night-shift-mornye-workflow-workflow-optimization",
+  "metadata": {
+    "omega": {
+      "framework": {
+        "bundleId": "night-shift-mornye-framework",
+        "optimizer": "workflow",
+        "workflowId": "night-shift-mornye-workflow"
+      }
+    }
+  },
+  "workflowEvalSuites": [
+    "../workflow-evals/night-shift-mornye-framework-night-shift-mornye-workflow-workflow-eval.json"
+  ]
+}

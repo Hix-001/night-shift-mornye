@@ -1,0 +1,171 @@
+{
+  "protocol": "omega-project-capabilities/v0",
+  "metadata": {
+    "source": "night-shift-mornye",
+    "note": "Real tool declarations for the Tech-Debt Night Crew. Each tool is implemented in tools.ts and registered at runtime."
+  },
+  "tools": [
+    {
+      "name": "sonar_fetch_issues",
+      "description": "Fetch open SonarQube issues for the target project, optionally filtered by severity/type, ranked for the night's batch.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "components": { "type": "string", "description": "Component key(s) to search. Defaults to the configured project." },
+          "severities": { "type": "string", "description": "Comma-separated severities to include, e.g. blocker,critical,major." },
+          "types": { "type": "string", "description": "Comma-separated issue types, e.g. BUG,VULNERABILITY,CODE_SMELL." },
+          "limit": { "type": "number", "description": "Max issues to return." }
+        }
+      },
+      "annotations": {
+        "title": "Sonar Fetch Issues",
+        "readOnly": true,
+        "destructive": false,
+        "idempotent": true,
+        "risk": "low",
+        "approval": { "mode": "never", "reason": "Unattended read-only poll of SonarQube; no side effects." },
+        "evidence": { "required": true, "kinds": ["argument_keys", "content_preview"], "maxPreviewChars": 1500 },
+        "provenance": { "kind": "local", "source": "night-shift-mornye" }
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    },
+    {
+      "name": "sonar_quality_gate",
+      "description": "Check the SonarQube quality gate status for a project. Returns pass/fail so the Gatekeeper can roll back a fix on failure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": { "type": "string", "description": "Project key to check. Defaults to the configured project." }
+        }
+      },
+      "annotations": {
+        "title": "Sonar Quality Gate",
+        "readOnly": true,
+        "destructive": false,
+        "idempotent": true,
+        "risk": "low",
+        "approval": { "mode": "never", "reason": "Unattended read-only gate check; no side effects." },
+        "evidence": { "required": true, "kinds": ["argument_keys", "content_preview"], "maxPreviewChars": 1500 },
+        "provenance": { "kind": "local", "source": "night-shift-mornye" }
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    },
+    {
+      "name": "tirion_fix",
+      "description": "Invoke tirion --prompt in a working tree to apply a fix for a specific issue. Returns tirion's output for the commit step.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": { "type": "string", "description": "The fix instruction handed to tirion." },
+          "workdir": { "type": "string", "description": "Repo worktree/branch checkout to fix." }
+        }
+      },
+      "annotations": {
+        "title": "Tirion Fix",
+        "readOnly": false,
+        "destructive": false,
+        "idempotent": false,
+        "risk": "medium",
+        "approval": { "mode": "never", "reason": "Autonomous fixer; tirion edits are confined to the night branch and gated by the quality check." },
+        "evidence": { "required": true, "kinds": ["argument_keys", "content_preview"], "maxPreviewChars": 3000 },
+        "provenance": { "kind": "local", "source": "night-shift-mornye" }
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    },
+    {
+      "name": "run_command",
+      "description": "Run a command (git, node, etc.) in a directory with an explicit arg list and capture stdout/stderr. Used for worktree setup, commit, push, and rollback.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": { "type": "string", "description": "Executable, e.g. git, tirion, node." },
+          "args": { "type": "array", "items": { "type": "string" }, "description": "Argument list (no shell interpretation)." },
+          "workdir": { "type": "string", "description": "Working directory to run in." },
+          "timeoutMs": { "type": "number", "description": "Optional timeout in ms (default 600000)." }
+        }
+      },
+      "annotations": {
+        "title": "Run Command",
+        "readOnly": false,
+        "destructive": false,
+        "idempotent": false,
+        "risk": "medium",
+        "approval": { "mode": "never", "reason": "Autonomous git ops on the night branch; confined to the repo worktree." },
+        "evidence": { "required": true, "kinds": ["command", "content_preview"], "maxPreviewChars": 3000 },
+        "provenance": { "kind": "local", "source": "night-shift-mornye" }
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    },
+    {
+      "name": "write_morning_report",
+      "description": "Write a timestamped markdown morning report into runs/ summarizing the night's fixes, gate results, and rollbacks.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "Report title." },
+          "summary": { "type": "string", "description": "Human-readable shift summary." },
+          "fixes": {
+            "type": "array",
+            "description": "One entry per fix: {issueKey, rule, file, status, qualityGate, commit}."
+          },
+          "rollsBack": { "type": "array", "description": "Issue keys that were rolled back on gate failure." }
+        }
+      },
+      "annotations": {
+        "title": "Write Morning Report",
+        "readOnly": false,
+        "destructive": false,
+        "idempotent": false,
+        "risk": "low",
+        "approval": { "mode": "never", "reason": "Writes a local report file only." },
+        "evidence": { "required": true, "kinds": ["argument_keys", "content_preview"], "maxPreviewChars": 2000 },
+        "provenance": { "kind": "local", "source": "night-shift-mornye" }
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    }
+  ],
+  "skills": [
+    {
+      "name": "scout-sonar-polling",
+      "description": "Polls SonarQube for open issues, ranks them by severity and fixability, selects a safe batch for the night, and persists the batch to .omega/state/scout-batch.json for crash recovery.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "maxBatchSize": { "type": "number", "default": 10 },
+          "severities": { "type": "string", "default": "blocker,critical,major" },
+          "types": { "type": "string", "default": "BUG,VULNERABILITY,CODE_SMELL" }
+        }
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    },
+    {
+      "name": "fixer-tirion-invocation",
+      "description": "Creates a git worktree for each issue, invokes tirion --prompt with a precise fix instruction, commits the result to a night branch, and persists commit metadata to .omega/state/fixer-commits.json.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issues": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    },
+    {
+      "name": "gatekeeper-quality-gate",
+      "description": "Merges each fix branch into the night integration branch, runs sonar_quality_gate, and on failure rolls back the merge while persisting results to .omega/state/gatekeeper-results.json.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    },
+    {
+      "name": "reporter-morning-report",
+      "description": "Reads all persisted state files (scout-batch.json, fixer-commits.json, gatekeeper-results.json) and writes a comprehensive markdown morning report to runs/report-<timestamp>.md.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": { "scaffoldStatus": "implemented" }
+    }
+  ]
+}
